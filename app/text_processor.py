@@ -134,6 +134,37 @@ _ABBREVIATIONS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+def _clean_ellipsis_and_quotes(text: str) -> str:
+    """Convert ellipses and stray quotes into clean pauses/stops so TTS never babbles."""
+    # Remove double quotes (they add no speech value and break phonemizers around "...")
+    text = text.replace('"', "")
+    # Remove single quotes unless used as an apostrophe inside a word (e.g. don't)
+    text = re.sub(r"(?<!\w)'|'(?!\w)", "", text)
+
+    # Normalize any 2+ dots (including converted '…')
+    text = re.sub(r"\.{2,}", "...", text)
+    # Strip leading ellipsis at the start of a segment
+    text = re.sub(r"^\s*\.{3}\s*", "", text)
+    # Trailing ellipsis becomes a clean sentence stop
+    text = re.sub(r"\s*\.{3}\s*$", ".", text)
+    # Mid-sentence ellipsis becomes a natural comma pause
+    text = re.sub(r"\s*\.{3}\s*", ", ", text)
+
+    # Clean awkward punctuation combinations left after stripping quotes/ellipses
+    text = re.sub(r"\s+([,.!?;:])", r"\1", text)
+    text = re.sub(r"([!?])\s*[.,]+", r"\1", text)
+    text = re.sub(r"[:,;]\s*\.", ".", text)
+    text = re.sub(r":\s*$", ".", text)
+    text = re.sub(r",\s*,+", ",", text)
+    text = re.sub(r"\.{2,}", ".", text)
+    return text.strip()
+
+
+def _has_speakable_content(text: str) -> bool:
+    """Return True if text contains at least one letter or digit."""
+    return bool(re.search(r"[0-9A-Za-zÀ-ỹ]", text))
+
+
 def normalize_vietnamese_text(text: str, expand_numbers: bool = True) -> str:
     """Normalize punctuation, abbreviations, dates, times, and numbers for cleaner TTS."""
     if not text:
@@ -158,6 +189,7 @@ def normalize_vietnamese_text(text: str, expand_numbers: bool = True) -> str:
         cleaned = re.sub(r"\b(\d+(?:[.,]\d+)?)\s*%", _replace_percent, cleaned)
         cleaned = re.sub(r"\b\d+(?:[.,]\d+)*\b", _replace_number, cleaned)
 
+    cleaned = _clean_ellipsis_and_quotes(cleaned)
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
     return cleaned.strip()
 
@@ -172,7 +204,11 @@ class StoryChunk:
     paragraph_index: int
 
 
-_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.!?…;])\s+(?=[A-ZÀ-Ỹ0-9"\'(\[-])|(?<=[.!?…])\s+')
+_SENTENCE_SPLIT_RE = re.compile(
+    r'(?<=[.!?…;])\s+(?=[A-ZÀ-Ỹ0-9"\'“‘(\[\-—–])'
+    r'|(?<=[.!?…]["\'”’\)\]])\s+(?=[A-ZÀ-Ỹ0-9"\'“‘(\[\-—–])'
+    r'|(?<=[!?])\s+'
+)
 
 
 def _split_long_sentence(sentence: str, max_chars: int) -> list[str]:
@@ -232,7 +268,7 @@ def split_into_chunks(
         for sent in raw_sentences:
             for piece in _split_long_sentence(sent, max_chars=max_chars):
                 norm = normalize_vietnamese_text(piece, expand_numbers=expand_numbers)
-                if not norm:
+                if not norm or not _has_speakable_content(norm):
                     continue
                 chunks.append(
                     StoryChunk(

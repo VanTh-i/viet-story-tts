@@ -35,3 +35,19 @@ def test_split_into_chunks_preserves_paragraphs_and_limits_length():
     assert chunks[-1].paragraph_index == 1
     assert all(len(c.text) <= 80 for c in chunks)
     assert [c.index for c in chunks] == list(range(len(chunks)))
+
+
+def test_ellipsis_and_quotes_cleanup():
+    assert normalize_vietnamese_text("Xin chào...") == "Xin chào."
+    assert normalize_vietnamese_text("...Một lúc sau.") == "Một lúc sau."
+    assert normalize_vietnamese_text("Sao... vậy?") == "Sao, vậy?"
+    assert normalize_vietnamese_text("Anh ấy...đi rồi.") == "Anh ấy, đi rồi."
+    assert normalize_vietnamese_text('Hắn nói: "..."') == "Hắn nói."
+    assert normalize_vietnamese_text("Nghe hay quá [cười]...") == "Nghe hay quá [cười]."
+
+    chunks = split_into_chunks('...\n"..."\nSao... vậy?\n"Không thể nào..." Hắn thì thầm.')
+    assert [c.normalized_text for c in chunks] == [
+        "Sao, vậy?",
+        "Không thể nào.",
+        "Hắn thì thầm.",
+    ]
